@@ -202,12 +202,15 @@ def app_running() -> bool:
     return "Stream Translator" in output
 
 
-def apply(app: Path, remove_old: bool) -> None:
+def apply(app: Path, remove_old: bool, drop: list[str] = ()) -> None:
     if app_running():
         raise SystemExit("Stream Translator 正在執行。請先關閉程式，否則設定可能被它覆寫。")
     path = app / "config.yaml"
     config = load_config(app)
     terms, pulled = pull_app_terms(read_terms(), config)
+    # CSV 已刪除的詞條仍在程式設定中，未指明時會被當成使用者新增的詞條收回。
+    terms = [term for term in terms if term["original"] not in drop]
+    pulled = [name for name in pulled if name not in drop]
     if pulled:
         write_terms(terms)
         print("已把程式內新增的詞條收進 CSV：" + "、".join(pulled))
@@ -236,7 +239,9 @@ def main() -> None:
     again.add_argument("session")
     again.add_argument("numbers", type=int, nargs="+")
     commands.add_parser("check")
-    commands.add_parser("apply").add_argument("--remove-old", action="store_true")
+    applying = commands.add_parser("apply")
+    applying.add_argument("--remove-old", action="store_true")
+    applying.add_argument("--drop", nargs="+", default=[], metavar="詞", help="從程式移除 CSV 已刪除的詞條")
     commands.add_parser("reviewed").add_argument("session")
     args = parser.parse_args()
     names = sorted(path.stem for path in (args.app / "output").glob("*.srt"))
@@ -264,7 +269,7 @@ def main() -> None:
         print("\n".join(problems) or "沒有問題")
         print(f"共 {len(terms)} 個詞條")
     elif args.command == "apply":
-        apply(args.app, args.remove_old)
+        apply(args.app, args.remove_old, args.drop)
     elif args.command == "reviewed":
         done = read_reviewed(args.app)
         done[args.session] = read_session(args.app, args.session)[-1]["no"]
