@@ -1,0 +1,208 @@
+# Packages the Windows CPU build and publishes it to this repository's Releases.
+#
+# To publish: push a tag named v<APP_VERSION>-self.<N>, for example
+#   git tag v1.6.8-self.1 && git push origin v1.6.8-self.1
+# The "-self.<N>" suffix keeps tags fetched from upstream from publishing here.
+# APP_VERSION stays as it is in app/backend/config.py, because update checks and
+# the CPU ASR sidecar download depend on it.
+#
+# Manual runs, and pull requests that touch packaging, build without publishing.
+name: Self release
+
+on:
+  push:
+    tags: ['v*-self.*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/self-release.yml
+      - app/packaging/**
+      - app/build_release.ps1
+      - app/constraints/runtime-cpu.txt
+      - app/requirements.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version and build label
+        shell: pwsh
+        run: |
+          $match = Select-String -Path app/backend/config.py -Pattern 'APP_VERSION: str = "(\d+\.\d+\.\d+)"'
+          if (-not $match) { throw 'APP_VERSION not found in app/backend/config.py' }
+          $version = $match.Matches[0].Groups[1].Value
+          $label = 'self build dev'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_EVENT_NAME -eq 'push') {
+            if ($env:GITHUB_REF_NAME -notmatch "^v$([regex]::Escape($version))-self\.(\d+)$") {
+              throw "Tag $env:GITHUB_REF_NAME must look like v$version-self.1 (APP_VERSION is $version)"
+            }
+            $label = "self build $($Matches[1])"
+          }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "VITE_BUILD_LABEL=$label" >> $env:GITHUB_ENV
+          Write-Host "Building $version ($label)"
+
+      # The GUI is frozen with Python 3.13; the speech runtime ships Python 3.12.
+      - uses: actions/setup-python@v5
+        id: python-runtime
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-python@v5
+        id: python-gui
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            app/requirements.txt
+            app/constraints/*.txt
+            stream-translator-gpt/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/frontend/package-lock.json
+      - run: npm ci
+        working-directory: app/frontend
+
+      - name: Install GUI build environment
+        shell: pwsh
+        env:
+          BASE_PYTHON: ${{ steps.python-gui.outputs.python-path }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Get-Content app/constraints/runtime-cuda.txt |
+            Where-Object { $_ -notmatch "^(torch==|torchaudio==|torchvision==|nvidia-|triton)" } |
+            Set-Content "$env:RUNNER_TEMP/gui-constraints.txt" -Encoding utf8
+          & $env:BASE_PYTHON -m venv "$env:RUNNER_TEMP/gui-venv"
+          $python = "$env:RUNNER_TEMP/gui-venv/Scripts/python.exe"
+          & $python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          & $python -m pip install -r app/requirements.txt pyinstaller==6.22.3 -c "$env:RUNNER_TEMP/gui-constraints.txt"
+
+      # constraints/runtime-cpu.txt lists everything in the released CPU runtime,
+      # so installing exactly that list (no dependency resolution) reproduces it
+      # without pulling in torch.
+      - name: Install CPU runtime environment
+        shell: pwsh
+        env:
+          BASE_PYTHON: ${{ steps.python-runtime.outputs.python-path }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          & $env:BASE_PYTHON -m venv "$env:RUNNER_TEMP/runtime-venv"
+          $python = "$env:RUNNER_TEMP/runtime-venv/Scripts/python.exe"
+          & $python -m pip install --no-deps -r app/constraints/runtime-cpu.txt yt-dlp curl-cffi==0.17.0
+
+      - name: Download ffmpeg
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/ffmpeg.zip"
+          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/8.1/ffmpeg-8.1-essentials_build.zip -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne '8748283d821613d930b0e7be685aaa9df4ca6f0ad4d0c42fd02622b3623463c6') {
+            throw "ffmpeg checksum mismatch: $hash"
+          }
+          Expand-Archive $zip ffmpeg-8.1-essentials_build
+          foreach ($name in 'ffmpeg.exe', 'ffprobe.exe') {
+            $path = "ffmpeg-8.1-essentials_build/ffmpeg-8.1-essentials_build/bin/$name"
+            if (-not (Test-Path $path)) { throw "Missing $path" }
+          }
+
+      # Git-ignored, but required by the PyInstaller specs.
+      - name: Write exe version info
+        shell: pwsh
+        run: |
+          $numbers = ($env:APP_VERSION -replace '\.', ', ') + ', 0'
+          @"
+          VSVersionInfo(
+            ffi=FixedFileInfo(filevers=($numbers), prodvers=($numbers), mask=0x3f, flags=0x0,
+                              OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+            kids=[
+              StringFileInfo([StringTable('040904B0', [
+                StringStruct('FileDescription', 'Stream Translator LLM GUI'),
+                StringStruct('FileVersion', '$env:APP_VERSION'),
+                StringStruct('ProductName', 'Stream Translator LLM GUI'),
+                StringStruct('ProductVersion', '$env:APP_VERSION ($env:VITE_BUILD_LABEL)'),
+              ])]),
+              VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+            ],
+          )
+          "@ | Set-Content app/version_info.txt -Encoding utf8
+
+      - name: Build GUI
+        shell: pwsh
+        working-directory: app
+        run: |
+          $env:STREAM_TRANSLATOR_BUILD_PYTHON = "$env:RUNNER_TEMP/gui-venv/Scripts/python.exe"
+          ./packaging/build_shared_gui.ps1 -Version $env:APP_VERSION
+
+      - name: Package CPU release
+        shell: pwsh
+        working-directory: app
+        run: |
+          $env:STREAM_TRANSLATOR_BUILD_PYTHON = "$env:RUNNER_TEMP/runtime-venv/Scripts/python.exe"
+          ./build_release.ps1 -Profile cpu -Version $env:APP_VERSION -SharedGuiDir "build-shared-gui/Stream Translator"
+
+      - name: Validate package
+        shell: pwsh
+        working-directory: app
+        run: ./packaging/validate_runtime_artifact.ps1 -Profile cpu -ExpectedTorchBackend none
+
+      - name: Collect release files
+        shell: pwsh
+        run: |
+          New-Item release-assets -ItemType Directory | Out-Null
+          Move-Item app/dist-cpu/StreamTranslator-win64-CPU-Full.zip, app/dist-cpu/StreamTranslator-CPU-App-Update.zip release-assets
+          Copy-Item glossaries/jpop_zh-TW.csv release-assets
+          $sums = Get-ChildItem release-assets -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          }
+          $sums | Set-Content "release-assets/SHA256SUMS-v$env:APP_VERSION.txt" -Encoding utf8
+          Get-ChildItem release-assets | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Verify checksums
+        working-directory: release-assets
+        run: tr -d '\r' < SHA256SUMS-*.txt | sha256sum --check --strict
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'EOF'
+          自行建置的 CPU 版（非官方發布）。
+
+          - 第一次安裝：下載 `StreamTranslator-win64-CPU-Full.zip`，解壓縮後執行 `Stream Translator.exe`。
+          - 更新既有的 CPU 版：先關閉程式，再用 `StreamTranslatorUpdater.exe` 選擇 `StreamTranslator-CPU-App-Update.zip`。
+          - `jpop_zh-TW.csv`：JPOP 術語庫，可在「設定 → 術語表」匯入。
+          EOF
+          gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$TAG" --notes-file notes.md --generate-notes
