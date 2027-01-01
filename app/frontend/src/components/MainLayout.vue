@@ -216,6 +216,8 @@ watch(() => interfaceMode.mode, (mode) => {
 // Packaged builds bake VITE_APP_VERSION in; the running backend is the authoritative
 // source (backend/config.py APP_VERSION), so a dev build never shows a stale number.
 const appVersion = ref<string>(import.meta.env.VITE_APP_VERSION || '');
+// Display only: APP_VERSION stays clean because update checks and download URLs use it.
+const buildLabel: string = import.meta.env.VITE_BUILD_LABEL ? ` (${import.meta.env.VITE_BUILD_LABEL})` : '';
 onMounted(async () => {
   try {
     const status = await runtimeApi.getAppUpdateStatus();
@@ -572,7 +574,7 @@ watch(() => route.fullPath, () => {
           button-class="w-full rounded-lg border border-white/20 bg-slate-900 p-2 text-white"
           @update:model-value="interfaceMode.select($event as 'simple' | 'advanced')" />
         <p v-if="interfaceMode.error" role="alert" class="text-red-300">{{ interfaceMode.error }}</p>
-        <div v-if="appVersion" class="pt-2">v{{ appVersion }}</div>
+        <div v-if="appVersion" class="pt-2">v{{ appVersion }}{{ buildLabel }}</div>
       </div>
     </aside>
 

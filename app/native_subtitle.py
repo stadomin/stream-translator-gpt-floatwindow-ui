@@ -10,6 +10,7 @@ from PyQt6.QtCore import QDateTime, QEasingCurve, QElapsedTimer, QPoint, QRect, 
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
+from native_subtitle_autohide import install_status_autohide
 from subtitle_history import classify_subtitle_update, entries_fitting_height, find_subtitle_index
 from ui_perf import SubtitlePaintMonitor, perf_enabled
 
@@ -243,6 +244,7 @@ class NativeSubtitleWindow(QWidget):
         self._apply_mouse_passthrough()
         self._status_control = SubtitleStatusControl(self)
         self._geometry_ready = True
+        self._status_autohide = install_status_autohide(self)
 
     def _load_config(self) -> None:
         config = self.config_manager.get_config() if self.config_manager else {}
