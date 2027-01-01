@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from . import asr_hotwords
+from . import asr_hotwords, asr_seam
 from .audio_transcriber import AudioTranscriber
 from .cpu_asr_benchmark import _thread_count
 from .common import INFO, SAMPLE_RATE, TranslationTask
@@ -113,6 +113,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
     def _reset_model_context(self):
         self._previous_end = None
         self._previous_audio = None
+        self._previous_text = ""
 
     def _transcribe_task(self, task: TranslationTask, initial_prompt):
         if (self._context_gap is None or self.spec.family != "haas_transducer"
@@ -120,7 +121,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
             self._reset_model_context()
             return super()._transcribe_task(task, initial_prompt)
 
-        previous, end = self._previous_audio, self._previous_end
+        previous, end, shown = self._previous_audio, self._previous_end, self._previous_text
         self._reset_model_context()
         if not task.time_range or not all(math.isfinite(t) for t in task.time_range):
             return self.transcribe(task.audio)
@@ -140,16 +141,17 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         if context is None:
             result = self.transcribe(samples)
         else:
-            result = self._decode_with_context(samples, context)
+            result = self._decode_with_context(samples, context, shown)
 
         # Only retain this segment, never its prepended overlap or older context.
         keep = min(round((b - a) * SAMPLE_RATE), 4 * SAMPLE_RATE, samples.size)
         if keep > 0.3 * SAMPLE_RATE:
             self._previous_audio = samples[-keep:].copy()
             self._previous_end = b
+            self._previous_text = result[0]
         return result
 
-    def _decode_with_context(self, samples, context):
+    def _decode_with_context(self, samples, context, shown=""):
         self._decode_ms = 0.0
         result = self._decode_stream(np.concatenate((context, samples)))
         cut = len(context) / SAMPLE_RATE
@@ -161,14 +163,10 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                     or any(not math.isfinite(t) or t < 0 or t > max_time for t in times)
                     or any(left > right for left, right in zip(times, times[1:]))):
                 raise ValueError("Missing or invalid token timing")
-            current = [token for token, t in zip(tokens, times) if t >= cut]
+            current = asr_seam.new_tokens(tokens, times, cut, shown)
             if not current:
                 raise ValueError("No tokens after context cut")
-            buf = bytearray()
-            for token in current:
-                byte = re.fullmatch(r"<0x([0-9A-Fa-f]{2})>", token)
-                buf.extend(bytes([int(byte[1], 16)]) if byte else token.encode("utf-8"))
-            text = buf.decode("utf-8").lstrip("、。，．,.!?！？・」』）) 　").strip()
+            text = asr_seam.join_tokens(current).lstrip("、。，．,.!?！？・」』）) 　").strip()
             return text, current or None
         except (AttributeError, TypeError, ValueError, UnicodeError):
             # Never display the combined transcript when the boundary is ambiguous.
