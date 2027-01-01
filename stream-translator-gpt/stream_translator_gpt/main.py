@@ -20,6 +20,7 @@ if sys.argv[1:] != ['--cpu_asr_benchmark']:
     from .audio_getter import _append_site_specific_ytdlp_args, _resolve_ytdlp_command, _resolve_cookie_file
     from .audio_transcriber import RemoteOpenaiTranscriber, GeminiTranscriber, NemoASRTranscriber
     from .sherpa_onnx_models import HAAS_MODEL_ID
+    from . import asr_hotwords
     from .asr_preload import PreloadedTranscriberManager, build_asr_config, create_transcriber, resolve_preload_config
     from .startup import configure_logging
     from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
@@ -84,6 +85,7 @@ def _asr_config(options):
         values["transcription_filters"] = values.get("whisper_filters")
     if str(values.get("runtime_profile")).lower() == "cpu":
         values["asr_compute_backend"] = "cpu"
+    asr_hotwords.configure(values)
     return build_asr_config(values)
 
 

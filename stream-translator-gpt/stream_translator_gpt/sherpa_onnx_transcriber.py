@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from . import asr_hotwords
 from .audio_transcriber import AudioTranscriber
 from .cpu_asr_benchmark import _thread_count
 from .common import INFO, SAMPLE_RATE, TranslationTask
@@ -83,10 +84,11 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                 joiner=self._path("joiner.int8.onnx"), tokens=self._path("tokens.txt"),
                 model_type="nemo_transducer", **common)
         if self.spec.family == "haas_transducer":
-            return sherpa.OfflineRecognizer.from_transducer(
+            return asr_hotwords.create_recognizer(
+                sherpa.OfflineRecognizer.from_transducer, self._path("tokens.txt"),
                 encoder=self._path("encoder.int8.onnx"), decoder=self._path("decoder.onnx"),
                 joiner=self._path("joiner.onnx"), tokens=self._path("tokens.txt"),
-                model_type="nemo_transducer", feature_dim=128, decoding_method="greedy_search", **common)
+                model_type="nemo_transducer", feature_dim=128, **common)
         if self.spec.family == "cohere_transcribe":
             language = self.language.replace("_", "-").split("-", 1)[0]
             if language not in {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}:
