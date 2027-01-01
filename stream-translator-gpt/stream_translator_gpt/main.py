@@ -20,7 +20,7 @@ if sys.argv[1:] != ['--cpu_asr_benchmark']:
     from .audio_getter import _append_site_specific_ytdlp_args, _resolve_ytdlp_command, _resolve_cookie_file
     from .audio_transcriber import RemoteOpenaiTranscriber, GeminiTranscriber, NemoASRTranscriber
     from .sherpa_onnx_models import HAAS_MODEL_ID
-    from . import asr_hotwords
+    from . import asr_hotwords, long_args
     from .asr_preload import PreloadedTranscriberManager, build_asr_config, create_transcriber, resolve_preload_config
     from .startup import configure_logging
     from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
@@ -733,6 +733,7 @@ def cli():
                         help='Continuous speech duration in seconds before firing the one-shot early partial ASR (default: 2.0).')
     parser.add_argument('--startup_audio_buffer_mode', default='off',
                         choices=['off', 'low_latency', 'full_capture'])
+    long_args.expand(sys.argv)
     args = parser.parse_args().__dict__
     if args['runtime_profile'] == 'cpu':
         args['asr_compute_backend'] = 'cpu'

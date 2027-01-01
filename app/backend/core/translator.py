@@ -1127,6 +1127,8 @@ class TranslationContext:
             if not self.running or self._stop_requested:
                 return
 
+            from backend.core.long_args import shorten
+            launch_cmd, long_args_file = shorten(cmd)
             try:
                 creationflags = 0
                 if os.name == 'nt':
@@ -1137,7 +1139,7 @@ class TranslationContext:
                 # otherwise resolve an incompatible bundled DLL and fail
                 # while importing c10.dll (WinError 1114).
                 self.process = popen_external(
-                    cmd,
+                    launch_cmd,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -1153,6 +1155,8 @@ class TranslationContext:
                 self.process_job = create_translation_job(self.process)
                 logger.info(f"Subprocess created successfully, PID: {self.process.pid}")
             except FileNotFoundError as e:
+                if long_args_file:
+                    long_args_file.unlink(missing_ok=True)
                 logger.error(f"Failed to create subprocess - File not found: {e}")
                 raise
             except Exception as e:
