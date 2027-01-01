@@ -17,3 +17,9 @@ Hololive Production 全體成員（JP、DEV_IS、EN、ID，共 80 位）與直�
 3. 確認「Hololive／VTuber」分類已啟用。
 
 同一分類裡原文相同的詞條會合併：已有的譯法會被這份檔案的譯法取代，誤辨寫法則會合併在一起。
+
+## jpop_zh-TW.csv
+
+歌手直播、VTuber 雜談與歌回共用的術語表，合併一般直播用語、Hololive 成員、歌手與演出用語。分類為自訂的「JPOP」，啟用這一類即可，不必再開「一般直播」與「Hololive／VTuber」。
+
+內容由 `.claude/skills/refine-jpop-glossary` 維護：Claude 會檢查直播翻譯紀錄，把修正寫進這份檔案，再套用到程式。
