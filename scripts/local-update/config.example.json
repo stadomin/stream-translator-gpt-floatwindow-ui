@@ -1,0 +1,7 @@
+{
+  "repository": "stadomin/stream-translator-gpt-floatwindow-ui",
+  "install_dir": "D:\\StreamTranslator\\StreamTranslator-win64-CPU",
+  "backup_dir": "D:\\StreamTranslator\\backups",
+  "keep_backups": 2,
+  "start_menu_shortcut": "Stream Translator (self build)"
+}
