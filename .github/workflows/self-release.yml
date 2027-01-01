@@ -83,7 +83,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           Get-Content app/constraints/runtime-cuda.txt |
-            Where-Object { $_ -notmatch "^(torch==|torchaudio==|torchvision==|nvidia-|triton)" } |
+            Where-Object { $_ -notmatch "^(torch==|torchaudio==|torchvision==|nvidia-|triton|pyinstaller)" } |
             Set-Content "$env:RUNNER_TEMP/gui-constraints.txt" -Encoding utf8
           & $env:BASE_PYTHON -m venv "$env:RUNNER_TEMP/gui-venv"
           $python = "$env:RUNNER_TEMP/gui-venv/Scripts/python.exe"
