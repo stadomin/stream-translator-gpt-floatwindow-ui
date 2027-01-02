@@ -94,6 +94,7 @@ _CONTINUATION_BOUNDARIES = ('max_length', 'adaptive_pause')
 
 class SubtitleSegmenter(LoopWorkerBase):
     activity = None
+    on_finished_original = None  # Returns True when a live preview already shows this line.
     assembler_skip_idle_wait = True
     min_next_audio_ms = 450
 
@@ -278,7 +279,8 @@ class SubtitleSegmenter(LoopWorkerBase):
         if task.translation_queued_at is None:
             task.translation_queued_at = task.latency_trace.assembler_emitted_at
         task.latency_trace.translation_queued_at = task.translation_queued_at
-        if self.print_result:
+        if self.print_result and not (self.on_finished_original is not None
+                                      and self.on_finished_original(task.segment_id, task.transcript)):
             import os
             if os.environ.get("STREAM_TRANSLATOR_STRUCTURED_ORIGINAL") == "1":
                 from .common import emit_subtitle_event

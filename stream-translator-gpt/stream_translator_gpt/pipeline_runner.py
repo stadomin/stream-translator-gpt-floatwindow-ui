@@ -442,6 +442,7 @@ def run_inprocess_pipeline(url: str,
         if provisional is not None:
             segmenter.on_provisional_candidate = provisional.submit
             segmenter.on_segment_cancelled = provisional.cancel
+            segmenter.on_finished_original = getattr(provisional, "show_finished_original", None)
             exporter.on_segment_finalized = provisional.mark_finalized
             transcriber.on_partial_cancel = provisional.cancel
             slicer._on_partial_cancel = provisional.cancel
