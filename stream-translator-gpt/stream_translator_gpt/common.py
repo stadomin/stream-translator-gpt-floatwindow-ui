@@ -368,6 +368,7 @@ class PartialASRJob:
     audio: 'np.ndarray'
     speech_samples: int
     submitted_at: float
+    pause_at: int = 0  # Sample of a tiny pause near the end, maybe the end of a sentence.
 
 
 class LatestPartialSlot:

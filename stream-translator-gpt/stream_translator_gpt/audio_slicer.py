@@ -7,6 +7,7 @@ import time
 
 import numpy as np
 
+from .settled_sentences import CHECK_AFTER_S
 from .common import ObservableTaskQueue, AudioSourceQueue, AUDIO_STREAM_GAP, LatestPartialSlot, LatencyTrace, PartialASRJob, TranslationTask, SAMPLE_RATE, FRAME_DURATION, LoopWorkerBase, WARNING
 from .torch_setup import disable_nnpack
 
@@ -193,6 +194,7 @@ class AudioSlicer(LoopWorkerBase):
     _next_early_partial_samples = 0
     _active_speech_samples = 0
     _on_partial_cancel = None
+    breath = None  # Set when finished sentences are settled before the segment ends.
 
     def __init__(self, min_audio_length: float, max_audio_length: float, target_audio_length: float,
                  continuous_no_speech_threshold: float, dynamic_no_speech_threshold: bool,
@@ -411,6 +413,8 @@ class AudioSlicer(LoopWorkerBase):
                 self.last_speech_at = frame_received_at
                 if self._early_partial_trigger_samples > 0:
                     self._active_speech_samples += len(chunk)
+                    if self.breath is not None:
+                        self._check_after_breath(chunk)
                     if (self._native_active
                             and self._next_early_partial_samples > 0
                             and self._active_speech_samples >= self._next_early_partial_samples):
@@ -438,6 +442,17 @@ class AudioSlicer(LoopWorkerBase):
                         self._native_silence_reset_done = True
                         self._native_vad_silence_resets += 1
 
+    def _check_after_breath(self, chunk) -> None:
+        """Look for a finished sentence at each tiny pause, not only at the regular time."""
+        rms = np.sqrt(self._speech_sq_sum / self._speech_sample_count) if self._speech_sample_count else None
+        pause = self.breath.resumed(chunk, rms)
+        if not pause or not self._native_active or self._next_early_partial_samples <= 0:
+            return
+        if self._early_partial_count > 0:
+            self._emit_early_partial(pause_frames=pause)
+            soon = self._active_speech_samples + round(CHECK_AFTER_S * SAMPLE_RATE)
+            self._next_early_partial_samples = min(self._next_early_partial_samples, soon)
+
     def enable_early_partial(self, slot: LatestPartialSlot, trigger_s: float,
                              interval_s: float | None = None, max_updates: int | None = None) -> None:
         """Attach the preview slot after construction, armed for the very first utterance."""
@@ -449,7 +464,7 @@ class AudioSlicer(LoopWorkerBase):
         if max_updates is not None:
             self._early_partial_max_updates = max(1, int(max_updates))
 
-    def _emit_early_partial(self) -> None:
+    def _emit_early_partial(self, pause_frames: int = 0) -> None:
         if self._partial_slot is None:
             return
         slot_mode = getattr(self._partial_slot, 'mode', LatestPartialSlot.MODE_PERIODIC)
@@ -486,6 +501,7 @@ class AudioSlicer(LoopWorkerBase):
             audio=snapshot,
             speech_samples=self._active_speech_samples,
             submitted_at=time.perf_counter(),
+            pause_at=(len(snapshot) - (1 + pause_frames // 2) * FIRERED_FRAME_LENGTH) if pause_frames else 0,
         ))
 
     def _reset_partial_segment(self, *, cancel: bool = False) -> int | None:

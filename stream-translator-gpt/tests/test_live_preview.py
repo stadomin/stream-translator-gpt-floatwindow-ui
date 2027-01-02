@@ -16,6 +16,11 @@ from stream_translator_gpt.sherpa_onnx_transcriber import SherpaOnnxTranscriber
 OPTIONS = {"emit_json_events": True, "provisional_translation_mode": "live_translate"}
 
 
+@pytest.fixture(autouse=True)
+def translate_every_update(monkeypatch):
+    monkeypatch.setattr(live_preview, "MIN_GAP_S", 0.0)
+
+
 class Client:
     llm_type = "GPT"
 
