@@ -167,3 +167,35 @@ def test_warm_up_loads_the_api_library_only_for_compatible_servers(monkeypatch):
     assert loaded == ["openai.resources.chat"]
     assert live_preview.warm_up(SimpleNamespace(llm_client=SimpleNamespace(llm_type="Gemini"))) is None
     assert live_preview.warm_up(None) is None
+
+
+def test_finished_original_keeps_the_draft_translation_on_screen():
+    events = []
+    live = controller(Client(), events)
+    assert not live.show_finished_original(1, "短い文です")  # No draft yet: the normal event is sent.
+    live.submit_original_only(1, "最初のことば")
+    live.flush_sync()
+    assert live.show_finished_original(1, "最初の言葉です")
+    assert (events[-1]["original"], events[-1]["translated"]) == ("最初の言葉です", "譯:最初のことば")
+    assert events[-1]["state"] == "provisional" and events[-1]["revision"] > events[0]["revision"]
+    live.mark_finalized(1)
+    assert not live.show_finished_original(1, "最初の言葉です") and live._last_translation == {}
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_segmenter_skips_its_untranslated_event_only_when_a_draft_is_shown(monkeypatch, shown):
+    from stream_translator_gpt import common
+    from stream_translator_gpt.subtitle_segmenter import SubtitleSegmenter
+    sent = []
+    monkeypatch.setenv("STREAM_TRANSLATOR_STRUCTURED_ORIGINAL", "1")
+    monkeypatch.setattr(common, "emit_subtitle_event", sent.append)
+    segmenter = SubtitleSegmenter(assembler_enabled=False, print_result=True)
+    segmenter.on_finished_original = lambda segment_id, text: shown
+    source, output = queue.SimpleQueue(), queue.SimpleQueue()
+    task = TranslationTask(None, (0, 1))
+    task.transcript = "今日はいい天気です。"
+    source.put(task)
+    source.put(None)
+    segmenter.loop(source, output)
+    assert output.get(timeout=5) is task
+    assert len(sent) == (0 if shown else 1)

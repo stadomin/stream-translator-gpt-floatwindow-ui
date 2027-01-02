@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 
 from .common import LatestPartialSlot, TranslationTask
-from .provisional_translator import ProvisionalTranslatorController
+from .provisional_translator import ProvisionalEvent, ProvisionalTranslatorController
 
 MODE = "live_translate"
 INTERVAL_S = 1.0
@@ -76,6 +76,10 @@ def create_controller(translator, emit, is_primary_busy, *, clock=time.monotonic
 class LivePreviewController(ProvisionalTranslatorController):
     """Shows original and translation together, so the line never blinks back to untranslated."""
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._last_translation = {}
+
     def submit_original_only(self, segment_id: int, original_text: str) -> bool:
         text = original_text.strip()
         with self._cv:
@@ -86,6 +90,32 @@ class LivePreviewController(ProvisionalTranslatorController):
             with self._cv:
                 self._last_original[segment_id] = text
         return accepted
+
+    def _deliver(self, event):
+        if event.translated:
+            self._last_translation[event.segment_id] = event.translated
+        super()._deliver(event)
+
+    def show_finished_original(self, segment_id: int, text: str) -> bool:
+        """Show the final original above the latest draft until the final translation arrives."""
+        with self._cv:
+            draft = self._last_translation.get(segment_id)
+            if not draft or segment_id in self._finalized:
+                return False
+            self._invalidate(segment_id)
+            self._deliver(ProvisionalEvent(self._session, segment_id, self._next(segment_id),
+                                           "provisional", text, draft))
+            return True
+
+    def mark_finalized(self, segment_id: int) -> None:
+        with self._cv:
+            self._last_translation.pop(segment_id, None)
+        super().mark_finalized(segment_id)
+
+    def cancel(self, segment_id: int):
+        with self._cv:
+            self._last_translation.pop(segment_id, None)
+        return super().cancel(segment_id)
 
 
 def create_slot() -> LatestPartialSlot:
