@@ -180,6 +180,8 @@ class AudioTranscriber(LoopWorkerBase):
     partial_slot = None
     on_partial_transcript = None
     on_partial_cancel = None
+    settler = None  # Settles finished sentences before their segment ends.
+    _partial_result = None
     partial_poll_interval = 0.02
 
     def __init__(self, whisper_filters: str = None, print_result: bool = False, output_timestamps: bool = False,
@@ -257,6 +259,11 @@ class AudioTranscriber(LoopWorkerBase):
             except Exception:
                 pass
 
+    def _clean_partial(self, text: str) -> str:
+        text = normalize_chinese_script(text, self.asr_output_language)
+        text = _filter_text(text, self.whisper_filters).strip()
+        return self.term_corrector.apply_with_details(text)[0].strip() if text else ""
+
     def _process_partial_job(self, job, input_queue) -> None:
         slot = self.partial_slot
         if slot is None or self.on_partial_transcript is None:
@@ -267,8 +274,12 @@ class AudioTranscriber(LoopWorkerBase):
         if not slot.is_fresh(job.segment_id, job.generation) or not input_queue.empty():
             return
         try:
+            audio = job.audio if self.settler is None else self.settler.open_audio(job)
+            if audio is None:
+                return
+            self._partial_result = None
             decode_start = time.perf_counter()
-            text = decode_partial(job.audio)
+            text = decode_partial(audio)
             decode_ms = (time.perf_counter() - decode_start) * 1000.0
             record_fn = getattr(slot, "record_decode_ms", None)
             if callable(record_fn):
@@ -287,12 +298,14 @@ class AudioTranscriber(LoopWorkerBase):
                     )
             if not text:
                 return
-            text = normalize_chinese_script(text, self.asr_output_language)
-            text = _filter_text(text, self.whisper_filters).strip()
-            if not text:
+            end = self.settler.finished(job, audio, self._partial_result) if self.settler is not None else None
+            # A finished segment in the queue needs the recognizer more.
+            if end is not None and input_queue.empty() and slot.is_fresh(job.segment_id, job.generation):
+                sentence = self._clean_partial(self.settler.recognize(job, end))
+                if sentence and slot.is_fresh(job.segment_id, job.generation):
+                    self.settler.on_settled(job.segment_id, sentence)
                 return
-            text, _ = self.term_corrector.apply_with_details(text)
-            text = text.strip()
+            text = self._clean_partial(text)
             if not text:
                 return
         except Exception:

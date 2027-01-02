@@ -210,6 +210,17 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         self._decode_ms = (time.perf_counter() - started) * 1000
         return stream.result
 
+    def transcribe_sentence(self, audio: np.ndarray, context: np.ndarray, shown: str) -> str:
+        """Full-quality decode of one sentence inside an open segment; leaves no trace in the final state."""
+        kept = getattr(self, "_decode_ms", None), getattr(self, "_drop_reason", None)
+        try:
+            samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+            if len(context):
+                return self._decode_with_context(samples, context, shown)[0]
+            return self.transcribe(samples)[0]
+        finally:
+            self._decode_ms, self._drop_reason = kept
+
     def transcribe_partial(self, audio: np.ndarray) -> str:
         """Stateless single-shot decode for display-only early previews.
 
@@ -223,6 +234,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         stream = recognizer.create_stream()
         stream.accept_waveform(SAMPLE_RATE, samples)
         recognizer.decode_stream(stream)
+        self._partial_result = stream.result
         text = str(getattr(stream.result, "text", "") or "").strip()
         if self.spec.family == "qwen3_asr":
             text = strip_qwen3_asr_markers(text)

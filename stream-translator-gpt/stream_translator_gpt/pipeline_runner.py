@@ -429,6 +429,7 @@ def run_inprocess_pipeline(url: str,
         transcriber.partial_slot = None
         transcriber.on_partial_transcript = None
         transcriber.on_partial_cancel = None
+        transcriber.settler = None
         exporter = create_exporter(options, subtitle_share_push_url, subtitle_share_token)
 
         if buffered_queue is None:
@@ -458,9 +459,7 @@ def run_inprocess_pipeline(url: str,
                     else 2.0
                 )
                 if live_preview.enabled(options):
-                    partial_slot = live_preview.create_slot()
-                    slicer.enable_early_partial(partial_slot, min(trigger_s, live_preview.INTERVAL_S),
-                                                live_preview.INTERVAL_S, live_preview.MAX_UPDATES)
+                    partial_slot = live_preview.attach(slicer, transcriber, provisional, trigger_s)
                 else:
                     partial_slot = LatestPartialSlot()
                     slicer.enable_early_partial(partial_slot, trigger_s)
@@ -510,6 +509,7 @@ def run_inprocess_pipeline(url: str,
             transcriber.partial_slot = None
             transcriber.on_partial_transcript = None
             transcriber.on_partial_cancel = None
+            transcriber.settler = None
         if buffered_queue is not None:
             buffered_queue.cancel()
         if provisional is not None:
