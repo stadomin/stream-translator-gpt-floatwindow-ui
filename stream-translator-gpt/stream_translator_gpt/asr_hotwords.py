@@ -94,9 +94,9 @@ class HotwordRecognizer:
         self._recognizer.decode_stream(stream)
 
 
-def create_recognizer(factory, tokens_path, **options):
+def create_recognizer(factory, tokens_path, *, boost=True, **options):
     """Beam search with hotwords, falling back to greedy when unavailable."""
-    if _words and enabled():
+    if boost and _words and enabled():
         try:
             recognizer = HotwordRecognizer(
                 factory(**options, decoding_method="modified_beam_search", hotwords_score=SCORE,

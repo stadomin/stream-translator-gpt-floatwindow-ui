@@ -726,7 +726,7 @@ def cli():
                         help='Keep the preloaded ASR model loaded and prompt for the next URL after each task.')
 
     parser.add_argument('--provisional_translation_mode', default='off',
-                        choices=['off', 'original_preview', 'provisional_translate'])
+                        choices=['off', 'original_preview', 'provisional_translate', 'live_translate'])
     parser.add_argument('--early_partial_asr_enabled', action='store_true', default=False,
                         help='Run one-shot stateless CPU partial ASR during long speech for earlier original preview.')
     parser.add_argument('--early_partial_trigger_s', type=float, default=2.0,

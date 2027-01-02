@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import threading
 import time
 import re
 import unicodedata
@@ -22,6 +23,10 @@ from .sherpa_onnx_models import get_sherpa_model_spec, resolve_sherpa_model_dir
 
 
 _SIMPLIFIED_CHINESE_ONLY = frozenset("们这么吗呢对说还过时为个样乌你确实别听见让给从啊哪谁觉现开关")
+
+
+# Previews run beside games and the final decoder, so they stay small.
+PARTIAL_THREADS = 3
 
 
 def is_foreign_for_japanese(text: str) -> bool:
@@ -49,6 +54,9 @@ class SherpaOnnxTranscriber(AudioTranscriber):
 
     suppress_consecutive_duplicates = True
     _context_gap = None
+    _partial_recognizer = None
+    _partial_loading = False
+    _sherpa = None
 
     def __init__(self, model: str, language: str | None = None, model_root: Path | None = None,
                  num_threads: int | None = None, sherpa_module: Any | None = None, **kwargs) -> None:
@@ -71,13 +79,32 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                     "pip install sherpa-onnx==2.0.4."
                 ) from exc
         print(f"{INFO}Loading CPU sherpa-onnx model: {model} ({self.num_threads} threads)")
+        self._sherpa = sherpa_module
         self.recognizer = self._create_recognizer(sherpa_module)
 
     def _path(self, name: str) -> str:
         return str((self.model_dir / name).resolve())
 
-    def _create_recognizer(self, sherpa: Any):
-        common = {"num_threads": self.num_threads, "provider": "cpu", "debug": False}
+    def prepare_partial(self) -> None:
+        """Load a greedy decoder for previews; hotword beam search is about four times slower."""
+        if (self._partial_recognizer is not None or self._partial_loading
+                or not isinstance(self.recognizer, asr_hotwords.HotwordRecognizer)):
+            return
+
+        def load():
+            try:
+                self._partial_recognizer = self._create_recognizer(
+                    self._sherpa, boost=False, num_threads=min(PARTIAL_THREADS, self.num_threads))
+            except Exception as exc:  # Previews then share the slower final decoder.
+                logging.getLogger(__name__).warning("Fast preview decoder unavailable: %s", exc)
+            finally:
+                self._partial_loading = False
+
+        self._partial_loading = True
+        threading.Thread(target=load, daemon=True).start()
+
+    def _create_recognizer(self, sherpa: Any, *, boost: bool = True, num_threads: int | None = None):
+        common = {"num_threads": num_threads or self.num_threads, "provider": "cpu", "debug": False}
         if self.spec.family == "transducer":
             return sherpa.OfflineRecognizer.from_transducer(
                 encoder=self._path("encoder.int8.onnx"), decoder=self._path("decoder.int8.onnx"),
@@ -88,7 +115,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                 sherpa.OfflineRecognizer.from_transducer, self._path("tokens.txt"),
                 encoder=self._path("encoder.int8.onnx"), decoder=self._path("decoder.onnx"),
                 joiner=self._path("joiner.onnx"), tokens=self._path("tokens.txt"),
-                model_type="nemo_transducer", feature_dim=128, **common)
+                model_type="nemo_transducer", feature_dim=128, boost=boost, **common)
         if self.spec.family == "cohere_transcribe":
             language = self.language.replace("_", "-").split("-", 1)[0]
             if language not in {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}:
@@ -190,11 +217,12 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         _decode_ms, or _drop_reason.
         """
         samples = np.asarray(audio, dtype=np.float32).reshape(-1)
-        if samples.size == 0:
+        if samples.size == 0 or self._partial_loading:
             return ""
-        stream = self.recognizer.create_stream()
+        recognizer = self._partial_recognizer or self.recognizer
+        stream = recognizer.create_stream()
         stream.accept_waveform(SAMPLE_RATE, samples)
-        self.recognizer.decode_stream(stream)
+        recognizer.decode_stream(stream)
         text = str(getattr(stream.result, "text", "") or "").strip()
         if self.spec.family == "qwen3_asr":
             text = strip_qwen3_asr_markers(text)

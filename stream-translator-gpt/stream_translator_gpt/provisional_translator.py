@@ -49,7 +49,7 @@ class ProvisionalTranslatorController:
 
     def __init__(self, *, mode: ProvisionalMode = "off", session_id: str = "session-1",
                  translate_fn=None, is_primary_busy=None, emit_fn=None, min_chars: int = 4,
-                 emit_original_immediately: bool = False):
+                 emit_original_immediately: bool = False, deliver_superseded: bool = False):
         if mode not in ("off", "original_preview", "provisional_translate"):
             raise ValueError("Unknown provisional mode: %r" % mode)
         self._mode = mode
@@ -59,6 +59,8 @@ class ProvisionalTranslatorController:
         self._emit = emit_fn
         self._min_chars = min_chars
         self._emit_original_immediately = bool(emit_original_immediately)
+        # Newer text waiting behind a slow translation must not starve the display.
+        self._deliver_superseded = bool(deliver_superseded)
         self._cv = threading.Condition()
         self._counts = vars(ProvisionalStats()).copy()
         self._finalized = OrderedDict()
@@ -236,7 +238,8 @@ class ProvisionalTranslatorController:
                 self._inflight = None
                 sid = candidate.segment_id
                 if (not current or candidate.session_id != self._session
-                        or sid in self._finalized or self._revisions.get(sid) != candidate.revision):
+                        or sid in self._finalized or (self._revisions.get(sid) != candidate.revision
+                                                      and not self._deliver_superseded)):
                     self._counts["dropped_stale"] += 1
                 else:
                     self._deliver(replace(candidate, translated=translated))

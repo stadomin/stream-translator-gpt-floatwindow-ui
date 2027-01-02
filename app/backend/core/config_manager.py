@@ -1551,7 +1551,7 @@ class ConfigManager:
                 str(translation_config.get('provisional_translation_mode', 'original_preview')).strip().lower()
                 if isinstance(translation_config.get('provisional_translation_mode', 'original_preview'), str)
                 and str(translation_config.get('provisional_translation_mode', 'original_preview')).strip().lower()
-                in ('off', 'original_preview', 'provisional_translate')
+                in ('off', 'original_preview', 'provisional_translate', 'live_translate')
                 else 'original_preview'
             ),
             'early_partial_asr_enabled': translation_config.get('early_partial_asr_enabled', True) is True,
