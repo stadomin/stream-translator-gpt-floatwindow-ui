@@ -497,6 +497,7 @@ onUnmounted(() => {
                     <option value="off">關閉（僅顯示正式定稿字幕）</option>
                     <option value="original_preview">僅原文預覽（長句未說完前先顯示原文，不額外耗用翻譯模型）</option>
                     <option value="provisional_translate">即時暫譯（長句停頓時先翻草稿，定稿抵達後覆寫且不寫入字幕檔）</option>
+                    <option value="live_translate">每秒即時翻譯（說話中約每秒更新譯文，說完後自動修正）</option>
                   </select>
                   <p id="provisional-translation-mode-help" class="text-white/50 text-sm mt-1">正式譯文會取代原文預覽與暫譯。預覽與暫譯皆不會納入 SRT／ASS 匯出或翻譯歷史。</p>
                 </div>

@@ -157,3 +157,10 @@ def test_haas_p4t_config_round_trip(tmp_path, value, expected):
     assert manager.to_main_args()["haas_p4t"] == expected
     manager.update_config(data)
     assert yaml.safe_load(path.read_text(encoding="utf-8"))["transcription"]["haas_p4t"] == expected
+
+
+def test_live_translate_mode_reaches_the_engine(tmp_path):
+    from backend.core.config_manager import ConfigManager
+    manager = ConfigManager(config_path=tmp_path / "config.yaml")
+    manager.update_config({"translation": {"provisional_translation_mode": "live_translate"}})
+    assert manager.to_main_args()["provisional_translation_mode"] == "live_translate"

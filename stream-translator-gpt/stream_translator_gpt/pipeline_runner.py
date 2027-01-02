@@ -13,6 +13,7 @@ from .audio_preprocessor import build_audio_preprocessor
 from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, LatestPartialSlot, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
 from .audio_ring_buffer import StartupAudioRingBuffer
 from .common import AUDIO_STREAM_GAP, emit_subtitle_event
+from . import live_preview
 from .provisional_translator import ProvisionalTranslatorController
 from .result_exporter import ResultExporter
 from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir, should_preload_ja_punct
@@ -67,7 +68,7 @@ class StartupBufferedAudioQueue:
 
 def create_provisional_controller(options, translator, emit_fn, *, primary_queue=None):
     mode = str(options.get("provisional_translation_mode") or "off").strip().lower()
-    if not options.get("emit_json_events") or mode not in ("original_preview", "provisional_translate"):
+    if not options.get("emit_json_events") or mode not in ("original_preview", "provisional_translate", live_preview.MODE):
         return None
     translate_fn = None
     if mode == "provisional_translate":
@@ -88,6 +89,8 @@ def create_provisional_controller(options, translator, emit_fn, *, primary_queue
     def emit(event):
         emit_fn({**event.to_payload(), "timestamp": f"provisional:{event.segment_id}"})
 
+    if mode == live_preview.MODE:
+        return live_preview.create_controller(translator, emit, is_primary_busy)
     return ProvisionalTranslatorController(mode=mode, translate_fn=translate_fn,
                                            is_primary_busy=is_primary_busy, emit_fn=emit,
                                            emit_original_immediately=True)
@@ -412,6 +415,7 @@ def run_inprocess_pipeline(url: str,
 
         slicer = timed("slicer", create_slicer, options)
         translator = timed("translator", create_translator, options)
+        live_preview.warm_up(translator)
         # Each invocation owns one source/session; reset before any worker starts.
         if translator is not None:
             translator.llm_client.reset_context()
@@ -441,7 +445,7 @@ def run_inprocess_pipeline(url: str,
             exporter.on_segment_finalized = provisional.mark_finalized
             transcriber.on_partial_cancel = provisional.cancel
             slicer._on_partial_cancel = provisional.cancel
-            if (bool(options.get("early_partial_asr_enabled", False))
+            if ((live_preview.enabled(options) or bool(options.get("early_partial_asr_enabled", False)))
                     and callable(getattr(transcriber, "transcribe_partial", None))
                     and getattr(slicer, "slicing_mode", None) == "omnivad_native"):
                 raw_trigger = options.get("early_partial_trigger_s", 2.0)
@@ -452,8 +456,16 @@ def run_inprocess_pipeline(url: str,
                     and math.isfinite(float(raw_trigger))
                     else 2.0
                 )
-                partial_slot = LatestPartialSlot()
-                slicer.enable_early_partial(partial_slot, trigger_s)
+                if live_preview.enabled(options):
+                    partial_slot = live_preview.create_slot()
+                    slicer.enable_early_partial(partial_slot, min(trigger_s, live_preview.INTERVAL_S),
+                                                live_preview.INTERVAL_S, live_preview.MAX_UPDATES)
+                else:
+                    partial_slot = LatestPartialSlot()
+                    slicer.enable_early_partial(partial_slot, trigger_s)
+                prepare_partial = getattr(transcriber, "prepare_partial", None)
+                if callable(prepare_partial):
+                    prepare_partial()
                 transcriber.partial_slot = partial_slot
                 transcriber.on_partial_transcript = provisional.submit_original_only
             provisional.start()
