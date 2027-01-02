@@ -91,7 +91,8 @@ def test_summary_slow_notice_once_per_task(model, backend, count, ms, send):
     events = []
     context._broadcast = events.append
     summary = context._summary
-    now = summary.started
+    # A real monotonic start can round 60 s down to 59.999..., which skips the minute boundary.
+    now = summary.started = summary.last_subtitle = 0.0
     summary.clock = lambda: now
     for _ in range(2):
         for i in range(count):
